@@ -227,3 +227,36 @@ func TestRunVerify_FailurePaths(t *testing.T) {
 		}
 	})
 }
+
+func TestRunPackAndVerify_WithWorkflowHooks(t *testing.T) {
+	_, _, styleDir := makeTempRoots(t)
+	writeBundleFile(t, filepath.Join(styleDir, "workflow", "configure.md"), "- Configure hook.\n")
+	writeBundleFile(t, filepath.Join(styleDir, "workflow", "gate1.md"), "- Gate 1 hook.\n")
+
+	privPEM, pubPEM := generateKeyPEMs(t)
+	t.Setenv("ED25519_SIGNING_KEY", string(privPEM))
+
+	outDir := filepath.Join(t.TempDir(), "dist")
+	if err := runPack([]string{
+		"-dir", styleDir,
+		"-version", "0.0.1",
+		"-key-id", "test-key",
+		"-sign",
+		"-out", outDir,
+	}); err != nil {
+		t.Fatalf("runPack with workflow hooks failed: %v", err)
+	}
+	manifestRaw, err := os.ReadFile(filepath.Join(outDir, bundle.ManifestFile))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	if !strings.Contains(string(manifestRaw), `"workflow/configure.md"`) || !strings.Contains(string(manifestRaw), `"workflow/gate1.md"`) {
+		t.Fatalf("manifest missing workflow paths:\n%s", manifestRaw)
+	}
+
+	pubPath := filepath.Join(t.TempDir(), "pub.pem")
+	writeBundleFile(t, pubPath, string(pubPEM))
+	if err := runVerify([]string{"-dir", outDir, "-pubkey", pubPath}); err != nil {
+		t.Fatalf("runVerify with workflow hooks failed: %v", err)
+	}
+}

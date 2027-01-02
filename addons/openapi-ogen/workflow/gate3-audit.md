@@ -1,0 +1,3 @@
+- Confirm `ogen --clean` codegen matches the frozen OpenAPI specification with zero drift on an isolated temporary copy.
+- Audit REST handlers for resource cohesion and strict boundary imports (zero `<ctx>/domain` or `<ctx>/infra` imports; delegation strictly via `command.Bus`, `query.Execute[R]`, and `*/public` contracts).
+- Verify explicit operation-to-role coverage against the full generated operations list (especially for scopeless bearer schemes) and verify security-error unwrapping preserves distinct `401` and `403` responses.

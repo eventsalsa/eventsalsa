@@ -1,0 +1,4 @@
+- Treat the frozen Gate 1 OpenAPI specification as immutable during Gate 2; stop and escalate back to Gate 1 if implementation uncovers a missing or infeasible HTTP contract change.
+- Anchor reproducible generation in a committed `//go:generate go tool ogen ... --clean` directive targeting a dedicated generated package so `go generate ./...` stays clean and hand-written handlers are preserved.
+- Implement thin resource-organized handlers depending solely on `eventsalsa.dev/cqrs/command`, `eventsalsa.dev/cqrs/query`, and `*/public` contracts (never `<ctx>/domain` or `<ctx>/infra`).
+- Wire a fail-closed `ogen` security handler enforcing authentication and explicit operation-to-role authorization before `command.Bus`, keeping `401` and `403` distinct and mapping untrusted request decode, validation, auth, and refusal failures to uniform opaque `4xx` responses (never `500`).

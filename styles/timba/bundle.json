@@ -2,5 +2,5 @@
   "schema_version": 1,
   "kind": "style",
   "name": "timba",
-  "description": "Opinionated Go modular monolith style for DDD, CQRS, and Event Sourcing, bundling architecture rules and 19 workflow skills (including Protobuf contracts, PostgreSQL schema isolation, durable DLQ, and black-box E2E verification)."
+  "description": "Opinionated Go modular monolith style for DDD, CQRS, and Event Sourcing, bundling architecture rules, 16 baseline skills, and workflow hooks (including Protobuf contracts, PostgreSQL schema isolation, durable DLQ, and black-box E2E verification)."
 }

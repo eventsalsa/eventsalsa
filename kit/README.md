@@ -42,7 +42,7 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 ## Quick Start
 
 ```bash
-# Install the timba style (19 baseline skills + rules) with Claude Code symlinks
+# Install the timba style (rules + 16 baseline skills + 3 CLI-managed workflow skills) with Claude Code symlinks
 eventsalsa init -style timba -targets claude
 
 # Include optional add-ons during init (or pin exact versions)
@@ -52,11 +52,12 @@ eventsalsa init -style timba@0.0.1 -addons guided-review@0.0.1
 # Local development mode (unsigned, skips network)
 eventsalsa init -style ./styles/timba -addons ./addons/fx
 
-# Add, remove, and upgrade add-ons independently
+# Add, remove, sync, and upgrade add-ons independently
 eventsalsa add guided-review
 eventsalsa remove guided-review
+eventsalsa sync                     # Re-render managed files strictly from .eventsalsa (fail-closed SHA-256 check)
+eventsalsa sync -dry-run            # Preview sync actions without modifying disk
 eventsalsa upgrade
-eventsalsa upgrade -locked          # Reconcile strictly to .eventsalsa (fail-closed SHA-256 check)
 eventsalsa upgrade -style timba@1   # Switch style or jump major version
 
 # Query the live style and add-on catalogs

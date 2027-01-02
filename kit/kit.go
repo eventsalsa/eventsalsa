@@ -37,6 +37,7 @@ type Skill struct {
 
 // Bundle represents a validated local or cryptographically verified registry style or add-on bundle.
 type Bundle struct {
+	Workflow    map[bundle.WorkflowStage]string // optional workflow/<stage>.md hooks
 	Kind        bundle.Kind
 	Name        string
 	Version     string
@@ -124,6 +125,10 @@ func LoadBundleDir(dir, source, localPath, sha256Hex string) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
+	workflow, err := loadBundleWorkflow(root, vb.Workflow)
+	if err != nil {
+		return Bundle{}, err
+	}
 
 	ver := vb.Version
 	if ver == "" && source == SourceLocal {
@@ -142,6 +147,7 @@ func LoadBundleDir(dir, source, localPath, sha256Hex string) (Bundle, error) {
 		SHA256:      sha256Hex,
 		Rules:       rules,
 		Skills:      skills,
+		Workflow:    workflow,
 	}, nil
 }
 
@@ -257,6 +263,29 @@ func loadBundleReferences(root *os.Root, skillRel string) (map[string]string, er
 	return refs, nil
 }
 
+func loadBundleWorkflow(root *os.Root, workflowPaths []string) (map[bundle.WorkflowStage]string, error) {
+	if len(workflowPaths) == 0 {
+		return nil, nil
+	}
+	hooks := make(map[bundle.WorkflowStage]string, len(workflowPaths))
+	for _, posixRel := range workflowPaths {
+		stage, ok := bundle.WorkflowStageFromPath(posixRel)
+		if !ok {
+			return nil, fmt.Errorf("kit: disallowed workflow path %q", posixRel)
+		}
+		raw, err := root.ReadFile(filepath.FromSlash(posixRel))
+		if err != nil {
+			return nil, fmt.Errorf("kit: read workflow hook %s: %w", posixRel, err)
+		}
+		body := normalizeHookBody(string(raw))
+		if body == "" {
+			return nil, fmt.Errorf("kit: workflow hook %s must not be empty", posixRel)
+		}
+		hooks[stage] = body
+	}
+	return hooks, nil
+}
+
 // Install renders and writes the style rules, merged style+addon skills, optional
 // compatibility symlinks, and .eventsalsa lockfile into opts.ProjectDir idempotently.
 //
@@ -306,6 +335,9 @@ func validateInstallBundles(style *Bundle, addons []Bundle) error {
 	if strings.TrimSpace(style.Rules) == "" {
 		return fmt.Errorf("kit: style bundle %q must contain non-empty rules", style.Name)
 	}
+	if err := validateBundleContent("style "+style.Name, style); err != nil {
+		return err
+	}
 	seenAddons := make(map[string]bool, len(addons))
 	for i := range addons {
 		a := &addons[i]
@@ -315,7 +347,54 @@ func validateInstallBundles(style *Bundle, addons []Bundle) error {
 		if seenAddons[a.Name] {
 			return fmt.Errorf("kit: duplicate add-on bundle %q", a.Name)
 		}
+		if err := validateBundleContent("addon "+a.Name, a); err != nil {
+			return err
+		}
 		seenAddons[a.Name] = true
+	}
+	return nil
+}
+
+func validateBundleContent(label string, b *Bundle) error {
+	for i := range b.Skills {
+		sk := &b.Skills[i]
+		if !lockKebabNamePattern.MatchString(sk.Name) {
+			return fmt.Errorf("kit: %s has invalid skill name %q (must be lowercase kebab-case)", label, sk.Name)
+		}
+		if bundle.IsReservedSkillName(sk.Name) {
+			return fmt.Errorf(
+				"kit: %s provides reserved canonical workflow skill %q; contribute stage hooks via workflow/*.md instead",
+				label, sk.Name,
+			)
+		}
+		for refKey := range sk.References {
+			if err := validateReferenceKey(refKey); err != nil {
+				return fmt.Errorf("kit: %s skill %q: %w", label, sk.Name, err)
+			}
+		}
+	}
+	for stage, body := range b.Workflow {
+		if !bundle.IsValidWorkflowStage(stage) {
+			return fmt.Errorf("kit: %s has unknown workflow stage %q", label, stage)
+		}
+		if strings.TrimSpace(body) == "" {
+			return fmt.Errorf("kit: %s workflow stage %q must not be empty", label, stage)
+		}
+	}
+	return nil
+}
+
+func validateReferenceKey(refKey string) error {
+	if strings.ContainsRune(refKey, 0) || strings.ContainsRune(refKey, '\\') {
+		return fmt.Errorf("invalid reference key %q", refKey)
+	}
+	parts := strings.Split(refKey, "/")
+	if len(parts) != 2 || parts[0] != "references" {
+		return fmt.Errorf("reference key %q must be a flat path under references/", refKey)
+	}
+	file := parts[1]
+	if file == "" || file == ".md" || file == ".." || strings.Contains(file, "..") || !strings.HasSuffix(file, ".md") {
+		return fmt.Errorf("invalid reference filename in %q", refKey)
 	}
 	return nil
 }
@@ -335,6 +414,13 @@ func mergeAndCheckSkills(style *Bundle, addons []Bundle) ([]Skill, error) {
 		return nil
 	}
 
+	canonical, err := compileCanonicalWorkflowSkills(style, addons)
+	if err != nil {
+		return nil, err
+	}
+	if err := add("kit canonical workflow", canonical); err != nil {
+		return nil, err
+	}
 	if err := add("style "+style.Name, style.Skills); err != nil {
 		return nil, err
 	}
@@ -386,18 +472,20 @@ type symlinkSpec struct {
 }
 
 type installPlan struct {
-	writes          map[string]string
-	removals        map[string]bool
-	symlinks        map[string]symlinkSpec
-	symlinkRemovals map[string]symlinkSpec
+	writes              map[string]string
+	managedHeaderWrites map[string]bool
+	removals            map[string]bool
+	symlinks            map[string]symlinkSpec
+	symlinkRemovals     map[string]symlinkSpec
 }
 
 func newInstallPlan() installPlan {
 	return installPlan{
-		writes:          make(map[string]string),
-		removals:        make(map[string]bool),
-		symlinks:        make(map[string]symlinkSpec),
-		symlinkRemovals: make(map[string]symlinkSpec),
+		writes:              make(map[string]string),
+		managedHeaderWrites: make(map[string]bool),
+		removals:            make(map[string]bool),
+		symlinks:            make(map[string]symlinkSpec),
+		symlinkRemovals:     make(map[string]symlinkSpec),
 	}
 }
 
@@ -408,7 +496,7 @@ func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRu
 	removeLinkPaths := sortedSymlinkKeys(plan.symlinkRemovals)
 
 	if err := validateInstallPlan(
-		projRoot, root, plan.symlinks, writePaths, symlinkPaths, removePaths, removeLinkPaths,
+		projRoot, root, plan, writePaths, symlinkPaths, removePaths, removeLinkPaths,
 	); err != nil {
 		return nil, err
 	}
@@ -452,12 +540,25 @@ func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRu
 func validateInstallPlan(
 	projRoot *os.Root,
 	root string,
-	symlinks map[string]symlinkSpec,
+	plan *installPlan,
 	writePaths, symlinkPaths, removePaths, removeLinkPaths []string,
 ) error {
 	for _, p := range writePaths {
-		if _, _, err := checkManagedTarget(projRoot, root, p); err != nil {
+		rel, info, err := checkManagedTarget(projRoot, root, p)
+		if err != nil {
 			return err
+		}
+		if projRoot != nil && info != nil && plan.managedHeaderWrites[p] {
+			existing, rErr := projRoot.ReadFile(rel)
+			if rErr != nil {
+				return fmt.Errorf("kit: read %s: %w", filepath.Clean(p), rErr)
+			}
+			if !strings.Contains(string(existing), managedHeader) {
+				return fmt.Errorf(
+					"kit: refusing to overwrite unmanaged file %s (missing %s); back up or remove it manually",
+					filepath.Clean(p), managedHeader,
+				)
+			}
 		}
 	}
 	for _, p := range symlinkPaths {
@@ -466,7 +567,7 @@ func validateInstallPlan(
 			return err
 		}
 		if projRoot != nil {
-			if _, sErr := inspectExistingSymlinkTarget(projRoot, filepath.Clean(p), rel, symlinks[p]); sErr != nil {
+			if _, sErr := inspectExistingSymlinkTarget(projRoot, filepath.Clean(p), rel, plan.symlinks[p]); sErr != nil {
 				return sErr
 			}
 		}
@@ -511,7 +612,9 @@ func planSkillDirectory(
 		sk := &activeSkills[i]
 		activeSet[sk.Name] = true
 		skillDir := filepath.Join(skillsDir, sk.Name)
-		plan.writes[filepath.Join(skillDir, "SKILL.md")] = stampSkillContent(sk.Content)
+		skillMD := filepath.Join(skillDir, "SKILL.md")
+		plan.writes[skillMD] = stampSkillContent(sk.Content)
+		plan.managedHeaderWrites[skillMD] = true
 		planSkillReferences(projRoot, root, skillDir, sk.References, true, plan)
 	}
 
@@ -660,6 +763,7 @@ func planSkillReferences(
 		dst := filepath.Join(skillDir, filepath.FromSlash(rel))
 		if active {
 			plan.writes[dst] = stampReferenceContent(content)
+			plan.managedHeaderWrites[dst] = true
 		} else {
 			plan.removals[dst] = true
 		}
@@ -707,10 +811,11 @@ func planStaleReferences(
 }
 
 func stampReferenceContent(content string) string {
-	if strings.Contains(content, managedHeader) {
-		return content
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	if strings.HasPrefix(normalized, managedHeader+"\n") || normalized == managedHeader {
+		return normalized
 	}
-	return managedHeader + "\n\n" + content
+	return managedHeader + "\n\n" + normalized
 }
 
 func renderCombinedBlock(rules string, skills []Skill) string {
@@ -901,18 +1006,7 @@ func renderBlockFile(projRoot *os.Root, root, path, body string) (string, error)
 }
 
 func stampSkillContent(content string) string {
-	if strings.Contains(content, managedHeader) {
-		return content
-	}
-	if strings.HasPrefix(content, "---\n") {
-		if restIdx := strings.Index(content[4:], "\n---"); restIdx >= 0 {
-			split := 4 + restIdx + len("\n---")
-			head := content[:split]
-			tail := strings.TrimLeft(content[split:], "\n")
-			return head + "\n" + managedHeader + "\n\n" + tail
-		}
-	}
-	return managedHeader + "\n\n" + content
+	return stampManagedHeader(content)
 }
 
 func applyManagedFile(projRoot *os.Root, root, path, want string, dryRun bool) (FileAction, error) {

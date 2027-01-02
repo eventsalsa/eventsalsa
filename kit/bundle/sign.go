@@ -154,8 +154,50 @@ func validateManifestFields(m *Manifest) error {
 	if strings.TrimSpace(m.Description) == "" {
 		return fmt.Errorf("manifest description must not be empty")
 	}
-	if len(m.Skills) == 0 {
+	if err := validateManifestSkills(m.Skills); err != nil {
+		return err
+	}
+	if err := validateManifestWorkflow(m.Workflow); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateManifestSkills(skills []string) error {
+	if len(skills) == 0 {
 		return fmt.Errorf("manifest skills must not be empty")
+	}
+	seenSkills := make(map[string]bool, len(skills))
+	for _, sk := range skills {
+		if !kebabNamePattern.MatchString(sk) {
+			return fmt.Errorf("manifest skill name %q must be lowercase kebab-case", sk)
+		}
+		if IsReservedSkillName(sk) {
+			return fmt.Errorf("manifest skill %q is reserved for CLI-managed canonical workflow skills", sk)
+		}
+		if seenSkills[sk] {
+			return fmt.Errorf("manifest skills contains duplicate %q", sk)
+		}
+		seenSkills[sk] = true
+	}
+	return nil
+}
+
+func validateManifestWorkflow(workflow []string) error {
+	prev := ""
+	for i, w := range workflow {
+		if !IsAllowedWorkflowPath(w) {
+			return fmt.Errorf("manifest workflow contains disallowed path %q", w)
+		}
+		if i > 0 {
+			if w == prev {
+				return fmt.Errorf("manifest workflow contains duplicate path %q", w)
+			}
+			if w < prev {
+				return fmt.Errorf("manifest workflow paths must be sorted ascending (%q before %q)", prev, w)
+			}
+		}
+		prev = w
 	}
 	return nil
 }

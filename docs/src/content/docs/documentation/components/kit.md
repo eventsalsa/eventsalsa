@@ -17,8 +17,8 @@ Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the
 
 `eventsalsa` separates opinionated architectural guidance from the CLI binary itself into two versioned, signed bundle types:
 
-- **Styles (required baseline):** A style bundles foundational `AGENTS.md` rules and a cohesive set of baseline skills for one architecture profile. Every project picks one style on `init`. **`timba`** is the first-party Go **modular monolith** style for DDD, CQRS, and Event Sourcing (shipping 19 baseline skills including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`).
-- **Add-ons (optional extensions):** An add-on delivers one focused capability (such as `storming`, `openapi-ogen`, `fx`, `monorepo`, `ux`, `pr-workflows`, or `guided-review`) that works across styles and versions independently.
+- **Styles (required baseline):** A style bundles foundational `AGENTS.md` rules, a cohesive set of baseline skills, and optional `workflow/*.md` stage hooks for one architecture profile. Every project picks one style on `init`. **`timba`** is the first-party Go **modular monolith** style for DDD, CQRS, and Event Sourcing (shipping 16 baseline skills including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`, plus 5 `workflow/*.md` hooks).
+- **Add-ons (optional extensions):** An add-on delivers one focused capability (such as `storming`, `openapi-ogen`, `fx`, `monorepo`, `ux`, `pr-workflows`, or `guided-review`) with optional `workflow/*.md` stage hooks that layer onto any style and version independently.
 
 Browse published bundles at [Styles](../../../../styles/) and [Add-ons](../../../../addons/), or read [Contributing](../../project/contributing/) to author a new style or add-on.
 
@@ -27,8 +27,9 @@ Browse published bundles at [Styles](../../../../styles/) and [Add-ons](../../..
 Running `eventsalsa init -style <name>` downloads a signed bundle from GitHub Releases, verifies its Ed25519 manifest signature and SHA-256 archive digest against the trust root embedded in `eventsalsa`, caches it locally, and writes:
 
 - **Shared rules (`AGENTS.md`):** Tactical Definition vs. Implementation Interpretation and universal architectural invariants (fail-loud determinism, single-aggregate commands, explicit transactions, trust boundaries, and migration-owned schemas), fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay untouched.
-- **Style baseline skills (`.agents/skills/`):** The [`timba` style](../../../../styles/) (Go modular monolith) ships **19 baseline skills** (including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`), pairing conceptual guardrails in `SKILL.md` with offline idiomatic examples in `references/*.md`.
-- **Optional add-ons (`.agents/skills/`):** Install any of the **7 independently versioned add-ons** (`fx`, `guided-review`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`, `ux`) only when your repository needs them.
+- **Canonical CLI-managed workflow skills (`.agents/skills/`):** The `eventsalsa` CLI compiles three core methodology skills (`eventsalsa-configure`, `eventsalsa-sdd`, and `eventsalsa-oracle`) from embedded base shells plus any `workflow/*.md` stage hooks contributed by the active style (taking precedence) and enabled add-ons (sorted alphabetically).
+- **Style baseline skills (`.agents/skills/`):** The [`timba` style](../../../../styles/) (Go modular monolith) ships **16 baseline skills** (including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`) and **5 `workflow/*.md` hooks**, pairing conceptual guardrails in `SKILL.md` with offline idiomatic examples in `references/*.md`.
+- **Optional add-ons (`.agents/skills/`):** Install any of the **7 independently versioned add-ons** (`fx`, `guided-review`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`, `ux`) only when your repository needs them. Add-ons contribute both skills and optional `workflow/*.md` hooks (`fx`, `monorepo`, `openapi-ogen`).
 - **Lockfile (`.eventsalsa`):** Commits the exact installed style, add-ons, versions, SHA-256 digests, and compatibility targets (`claude`).
 - **Deterministic CLI gates:** Validate `specs/` bundles (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
@@ -119,10 +120,11 @@ eventsalsa upgrade
 eventsalsa upgrade guided-review
 eventsalsa upgrade -style timba@1
 
-# Reconcile disk strictly to .eventsalsa without bumping versions (fails closed on SHA-256 mismatch)
-eventsalsa upgrade -locked
+# Reconcile managed files (including canonical workflow skills) strictly from .eventsalsa without bumping versions
+eventsalsa sync
 
-# Preview upgrade changes safely first
+# Preview sync or upgrade changes safely first
+eventsalsa sync -dry-run
 eventsalsa upgrade -dry-run
 ```
 
@@ -227,26 +229,34 @@ Every official style and add-on release ships three assets on GitHub Releases: `
 
 Browse full manifests, raw Markdown files, and `llms.txt` indexes in the [Styles catalog](../../../../styles/) and [Add-ons catalog](../../../../addons/).
 
-### `timba` style (19 baseline skills)
+### Canonical workflow skills (CLI-managed)
+
+The `eventsalsa` CLI compiles and manages these three skills directly in `.agents/skills/` (and links them in `.claude/skills/` when `-targets claude` is enabled), merging `workflow/*.md` stage hooks from the active style (taking precedence) and enabled add-ons (sorted alphabetically):
+
+| Skill | Compiled `workflow/*.md` Hooks | Focus |
+| :--- | :--- | :--- |
+| `eventsalsa-configure` | `workflow/configure.md` | Re-entrant Day-0 skeleton & Day-2 add-on delta bootstrap |
+| `eventsalsa-sdd` | `workflow/gate1.md`, `workflow/gate2.md` | Architect-led spec-driven pipeline (Gate 1 Spec Freeze, Gate 2 Builder, Gate 3 Oracles) |
+| `eventsalsa-oracle` | `workflow/gate3-probe.md`, `workflow/gate3-audit.md` | Clean-room two-session verification (blind probes, symbolic gates, Spec Closure, `infra.md` audit) |
+
+### `timba` style (16 baseline skills + 5 workflow hooks)
 
 | Artifact | Focus |
 | :--- | :--- |
 | `rules/eventsalsa.md` (`AGENTS.md`) | Tactical Definition vs. Implementation Interpretation, universal invariants, and baseline verification gates |
+| `workflow/*.md` | Style-specific `configure`, `gate1`, `gate2`, `gate3-probe`, and `gate3-audit` hooks compiled into canonical workflow skills |
 | `eventsalsa-boundaries` | Clean Architecture dependency direction, `.go-arch-lint.yml`, canonical `<ctx>/infra/` subpackages (+ `references/go-arch-lint.md`) |
 | `eventsalsa-choreo-trace` | Test-only `eventsalsa.dev/choreo/trace` instrumentation and `CHOREO_TRACE_OUT` export (+ `references/choreo-trace.md`) |
-| `eventsalsa-configure` | Re-entrant Day-0 skeleton & Day-2 add-on delta bootstrap |
 | `eventsalsa-cqrs` | Pure `Decider[S, E]` + `spectest`, `command.Bus`, `query.Bus`, ACLs, and `public/` contracts (+ `references/cqrs.md`) |
 | `eventsalsa-dlq` | Durable PostgreSQL dead-letter queue (`eventsalsa.dev/dlq`) with redrive leases and GDPR scrubbing (+ `references/dlq.md`) |
 | `eventsalsa-encryption` | `@encrypt(erasable\|rotatable [, by: <field>])` lifecycles, blind indexes, and canary checks (+ `references/encryption.md`) |
 | `eventsalsa-event-sourcing` | Event-Sourced persistence, immutable `events/vN/`, snapshots, and reactors (+ `references/event-sourcing.md`) |
 | `eventsalsa-messaging` | Transactional outboxes, `cqrs/messaging` envelopes, forwarder isolation, and supervised workers (+ `references/watermill.md`) |
-| `eventsalsa-oracle` | Clean-room two-session verification (blind probes, symbolic gates, Spec Closure, `infra.md` audit) |
 | `eventsalsa-proto-buf` | Protobuf public contracts with `buf lint`/`breaking` and pointer discipline (+ `references/proto-buf.md`) |
 | `eventsalsa-query-builder` | Parameterized SQL builders (Squirrel recommended) for dynamic reads and OCC updates (+ `references/squirrel.md`) |
 | `eventsalsa-refactoring` | Incremental extraction playbook pointing to `eventsalsa-boundaries` |
 | `eventsalsa-runtime-config` | Typed env-backed runtime config with fail-fast validation and secret redaction (+ `references/env-config.md`, `references/caarlos0-env.md`) |
 | `eventsalsa-schema-isolation` | Bounded-context PostgreSQL schema isolation with `SET LOCAL ROLE` and `app_migrator` (+ `references/pg-roles.md`) |
-| `eventsalsa-sdd` | Architect-led spec-driven pipeline (Gate 1 Spec Freeze, Gate 2 Builder, Gate 3 Oracles) |
 | `eventsalsa-state-based` | State-Based PostgreSQL CQRS with OCC and explicit transactions (+ `references/state-based.md`) |
 | `eventsalsa-tactical` | `.choreo` tactical elements, `specs/` bundle layout, and CLI gates (+ `references/choreo-grammar.md`) |
 | `eventsalsa-testing` | Test tiers, shared `TestMain` PostgreSQL harness, and entrypoint prefixes |
@@ -254,15 +264,15 @@ Browse full manifests, raw Markdown files, and `llms.txt` indexes in the [Styles
 
 ### Independently versioned add-ons (7)
 
-| Add-On | Installed Skill | Focus |
-| :--- | :--- | :--- |
-| `fx` | `eventsalsa-fx` | Uber `fx` DI composition root boundaries with decoratable runtime bindings |
-| `guided-review` | `eventsalsa-guided-review` | Local AI-assisted review walkthroughs for single and stacked PRs (+ `references/cli-review.md`) |
-| `monorepo` | `eventsalsa-monorepo` | Monolith-first monorepo layout, scoped shared kernels, and manifest releases |
-| `openapi-ogen` | `eventsalsa-openapi-ogen` | Contract-first OpenAPI + `ogen` REST handlers delegating to CQRS buses |
-| `pr-workflows` | `eventsalsa-pr-workflows` | Integrate choreography diffs, checks, and visual previews into PR workflows |
-| `storming` | `eventsalsa-storming` | Event Storming workshops writing session-scoped `.choreo` specs and `domain.md` files |
-| `ux` | `eventsalsa-ux` | Optional client UI/UX spec separation (`DESIGN.md` + `ux.md` under `specs/_ux/`) |
+| Add-On | Installed Skill | Workflow Hooks | Focus |
+| :--- | :--- | :--- | :--- |
+| `fx` | `eventsalsa-fx` | `configure`, `gate3-audit` | Uber `fx` DI composition root boundaries with decoratable runtime bindings |
+| `guided-review` | `eventsalsa-guided-review` | — | Local AI-assisted review walkthroughs for single and stacked PRs (+ `references/cli-review.md`) |
+| `monorepo` | `eventsalsa-monorepo` | `configure`, `gate2`, `gate3-audit` | Monolith-first monorepo layout, scoped shared kernels, and manifest releases |
+| `openapi-ogen` | `eventsalsa-openapi-ogen` | `configure`, `gate1`, `gate2`, `gate3-probe`, `gate3-audit` | Contract-first OpenAPI + `ogen` REST handlers delegating to CQRS buses |
+| `pr-workflows` | `eventsalsa-pr-workflows` | — | Integrate choreography diffs, checks, and visual previews into PR workflows |
+| `storming` | `eventsalsa-storming` | — | Event Storming workshops writing session-scoped `.choreo` specs and `domain.md` files |
+| `ux` | `eventsalsa-ux` | — | Optional client UI/UX spec separation (`DESIGN.md` + `ux.md` under `specs/_ux/`) |
 
 ## Safe customization and dynamic cleanup
 

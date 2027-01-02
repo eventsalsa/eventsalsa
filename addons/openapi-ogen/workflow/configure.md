@@ -1,0 +1,3 @@
+- Confirm the OpenAPI specification path/versioning convention and the dedicated generated `ogen` Go package path (so hand-written handlers stay preserved across regeneration).
+- Pin `github.com/ogen-go/ogen/cmd/ogen` via a `go.mod` `tool` directive to a stable release (no pre-release versions).
+- Wire OpenAPI specification validation into the repository task runner and CI workflow, and record the spec path, generated package path, and validation command in the unmanaged `AGENTS.md` **Project Profile**.

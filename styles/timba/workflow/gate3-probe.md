@@ -1,0 +1,3 @@
+- **Blind isolation scope:** Never read `<ctx>/domain`, `domain/*_test.go`, or `<ctx>/infra`.
+- **Failure & `eventsalsa-dlq` durability:** Exercise failing, malformed, and metadata-edge messages across live async boundaries and confirm unrecoverable messages durably land in the configured `eventsalsa-dlq` (never silently dropped or lost) and remain ciphertext/metadata-only when encrypted.
+- **Runtime canary confidentiality:** For `@encrypt(...)` fields, inject plaintext sentinel canaries and verify zero plaintext canary bytes appear in database tables, snapshots, outbox/broker payloads, or logs.

@@ -45,7 +45,7 @@ eventsalsa init -style timba -targets claude
 This verifies the signed release from GitHub Releases against the Ed25519 trust root embedded in `eventsalsa`, caches it locally, and writes:
 
 - `AGENTS.md` (fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay intact).
-- `.agents/skills/` (**19 baseline skills** from `timba`, with offline `references/*.md` examples).
+- `.agents/skills/` (**3 canonical CLI-managed workflow skills** (`eventsalsa-configure`, `eventsalsa-sdd`, and `eventsalsa-oracle`) compiled with `timba`'s workflow hooks, plus **16 baseline skills** from `timba` with offline `references/*.md` examples).
 - `.eventsalsa` lockfile pinning exact versions and SHA-256 digests.
 - Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`). Tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) work without `-targets claude`.
 
@@ -61,8 +61,8 @@ eventsalsa add guided-review
 # Upgrade installed style and add-ons within their current major version
 eventsalsa upgrade
 
-# Reconcile disk strictly to .eventsalsa without bumping versions (ideal for CI)
-eventsalsa upgrade -locked
+# Reconcile managed files (including canonical workflow skills) strictly from .eventsalsa without bumping versions
+eventsalsa sync
 ```
 
 Run `eventsalsa list` at any time to query the live catalog at `eventsalsa.dev/styles/` and `eventsalsa.dev/addons/`.

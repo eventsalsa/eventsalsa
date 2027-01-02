@@ -1,0 +1,3 @@
+- Scope Go build, test, codegen, and `go-arch-lint check --project-path services/backend` commands to `services/backend/` (and any other touched Go module directories).
+- Run `eventsalsa check-specs`, `eventsalsa check-events`, and `choreo` gates from the repository root against `specs/`.
+- Anchor `//go:generate` directives and generated stubs in their owning Go module packages referencing shared schemas under `contracts/`.

@@ -25,7 +25,7 @@ type archiveEntry struct {
 }
 
 // PackDir writes a deterministic tar.gz containing strictly bundle.json, rules/** (if present),
-// and skills/** from dir to outTarGzPath. It returns the lowercase hex SHA-256 and byte size.
+// skills/**, and workflow/** (if present) from dir to outTarGzPath. It returns the lowercase hex SHA-256 and byte size.
 func PackDir(dir, outTarGzPath string) (sha256Hex string, sizeBytes int64, err error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
@@ -88,7 +88,7 @@ func collectPackEntries(absDir string) ([]archiveEntry, error) {
 	}
 
 	entries := []archiveEntry{{posixPath: BundleConfigFile, absPath: cfgPath}}
-	for _, top := range []string{"rules", "skills"} {
+	for _, top := range []string{"rules", "skills", WorkflowDir} {
 		topPath := filepath.Join(absDir, top)
 		info, sErr := os.Lstat(topPath)
 		if sErr != nil {
@@ -103,7 +103,7 @@ func collectPackEntries(absDir string) ([]archiveEntry, error) {
 		if !info.IsDir() {
 			return nil, fmt.Errorf("%s must be a directory", top)
 		}
-		sub, cErr := walkPackSubtree(absDir, topPath)
+		sub, cErr := walkPackSubtree(absDir, top, topPath)
 		if cErr != nil {
 			return nil, cErr
 		}
@@ -116,7 +116,7 @@ func collectPackEntries(absDir string) ([]archiveEntry, error) {
 	return entries, nil
 }
 
-func walkPackSubtree(absDir, topPath string) ([]archiveEntry, error) {
+func walkPackSubtree(absDir, top, topPath string) ([]archiveEntry, error) {
 	var out []archiveEntry
 	err := filepath.WalkDir(topPath, func(p string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
@@ -130,6 +130,13 @@ func walkPackSubtree(absDir, topPath string) ([]archiveEntry, error) {
 			return fmt.Errorf("symlink rejected inside bundle: %s", filepath.ToSlash(rel))
 		}
 		if d.IsDir() {
+			if top == WorkflowDir && p != topPath {
+				rel, rErr := filepath.Rel(absDir, p)
+				if rErr != nil {
+					rel = p
+				}
+				return fmt.Errorf("nested directory %s is not allowed in %s/", filepath.ToSlash(rel), WorkflowDir)
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -139,8 +146,12 @@ func walkPackSubtree(absDir, topPath string) ([]archiveEntry, error) {
 		if rErr != nil {
 			return rErr
 		}
+		posixRel := filepath.ToSlash(rel)
+		if top == WorkflowDir && !IsAllowedWorkflowPath(posixRel) {
+			return fmt.Errorf("disallowed workflow file %s", posixRel)
+		}
 		out = append(out, archiveEntry{
-			posixPath: filepath.ToSlash(rel),
+			posixPath: posixRel,
 			absPath:   p,
 		})
 		return nil

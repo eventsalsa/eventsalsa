@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -66,13 +68,18 @@ func ValidateDir(dir string) (*ValidatedBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	workflow, err := validateWorkflow(root, absDir)
+	if err != nil {
+		return nil, err
+	}
 
 	return &ValidatedBundle{
-		Dir:     absDir,
-		Config:  cfg,
-		Version: version,
-		Rules:   rules,
-		Skills:  skills,
+		Dir:      absDir,
+		Config:   cfg,
+		Version:  version,
+		Rules:    rules,
+		Skills:   skills,
+		Workflow: workflow,
 	}, nil
 }
 
@@ -210,8 +217,8 @@ func validateRules(root *os.Root, absDir string, kind Kind) ([]string, error) {
 		if rdErr != nil {
 			return fmt.Errorf("read rule %s: %w", posixRel, rdErr)
 		}
-		if strings.TrimSpace(string(data)) == "" {
-			return fmt.Errorf("rule file %s must not be empty", posixRel)
+		if err := validateTextFile(posixRel, data); err != nil {
+			return fmt.Errorf("rule file %s: %w", posixRel, err)
 		}
 		if posixRel == "rules/eventsalsa.md" {
 			hasEventsalsa = true
@@ -245,6 +252,12 @@ func validateSkills(root *os.Root, absDir string) ([]string, error) {
 		if !kebabNamePattern.MatchString(skillName) {
 			return nil, fmt.Errorf("skill directory name %q must be lowercase kebab-case", skillName)
 		}
+		if IsReservedSkillName(skillName) {
+			return nil, fmt.Errorf(
+				"skill %q is reserved for CLI-managed canonical workflow skills; contribute stage hooks via %s/*.md instead",
+				skillName, WorkflowDir,
+			)
+		}
 		if err := validateSingleSkill(root, absDir, skillName); err != nil {
 			return nil, fmt.Errorf("skill %s: %w", skillName, err)
 		}
@@ -263,10 +276,10 @@ func validateSingleSkill(root *os.Root, absDir, skillName string) error {
 	if err != nil {
 		return fmt.Errorf("read SKILL.md: %w", err)
 	}
-	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	if strings.TrimSpace(content) == "" {
-		return fmt.Errorf("SKILL.md must not be empty")
+	if vErr := validateTextFile("SKILL.md", raw); vErr != nil {
+		return vErr
 	}
+	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
 
 	fields, err := parseFrontmatter(content)
 	if err != nil {
@@ -324,8 +337,8 @@ func collectSkillReferences(root *os.Root, absDir, skillRel string) (map[string]
 		if rdErr != nil {
 			return fmt.Errorf("read reference %s: %w", posixRel, rdErr)
 		}
-		if strings.TrimSpace(string(data)) == "" {
-			return fmt.Errorf("reference file %s must not be empty", posixRel)
+		if err := validateTextFile(posixRel, data); err != nil {
+			return fmt.Errorf("reference file %s: %w", posixRel, err)
 		}
 		refs[posixRel] = struct{}{}
 		return nil
@@ -355,6 +368,73 @@ func checkReferencesLinked(body string, refs map[string]struct{}) error {
 	if len(unlinked) > 0 {
 		sort.Strings(unlinked)
 		return fmt.Errorf("has unlinked reference %q", unlinked[0])
+	}
+	return nil
+}
+
+func validateWorkflow(root *os.Root, absDir string) ([]string, error) {
+	workflowDir := filepath.Join(absDir, WorkflowDir)
+	info, err := os.Lstat(workflowDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("stat %s dir: %w", WorkflowDir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("symlink rejected inside bundle: %s", WorkflowDir)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s must be a directory", WorkflowDir)
+	}
+
+	entries, err := os.ReadDir(workflowDir)
+	if err != nil {
+		return nil, fmt.Errorf("read %s dir: %w", WorkflowDir, err)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("%s directory must not be empty", WorkflowDir)
+	}
+
+	hooks := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		posixRel := WorkflowDir + "/" + name
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symlink rejected inside bundle: %s", posixRel)
+		}
+		if entry.IsDir() {
+			return nil, fmt.Errorf("nested directory %s is not allowed in %s/", posixRel, WorkflowDir)
+		}
+		if !entry.Type().IsRegular() {
+			return nil, fmt.Errorf("non-regular file rejected inside bundle: %s", posixRel)
+		}
+		if !IsAllowedWorkflowPath(posixRel) {
+			return nil, fmt.Errorf("disallowed workflow file %s (allowed: configure.md, gate1.md, gate2.md, gate3-probe.md, gate3-audit.md)", posixRel)
+		}
+		data, rdErr := root.ReadFile(filepath.Join(WorkflowDir, name))
+		if rdErr != nil {
+			return nil, fmt.Errorf("read workflow file %s: %w", posixRel, rdErr)
+		}
+		if err := validateTextFile(posixRel, data); err != nil {
+			return nil, fmt.Errorf("workflow file %s: %w", posixRel, err)
+		}
+		hooks = append(hooks, posixRel)
+	}
+
+	sort.Strings(hooks)
+	return hooks, nil
+}
+
+func validateTextFile(label string, data []byte) error {
+	if !utf8.Valid(data) {
+		return fmt.Errorf("%s must be valid UTF-8", label)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("%s must not contain NUL bytes", label)
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return fmt.Errorf("%s must not be empty", label)
 	}
 	return nil
 }

@@ -74,6 +74,7 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 						item.releases.find((r) => r.version === 'main');
 					const versionLabel = item.latestVersion ? `v${item.latestVersion}` : 'main (unreleased)';
 					const rules = release?.files.filter((f) => f.category === 'rules') ?? [];
+					const workflow = release?.files.filter((f) => f.category === 'workflow') ?? [];
 					const skills = release?.files.filter((f) => f.category === 'skills' && f.path.endsWith('/SKILL.md')) ?? [];
 					const refs = release?.files.filter((f) => f.category === 'skills' && !f.path.endsWith('/SKILL.md')) ?? [];
 
@@ -111,6 +112,19 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 									<h3>Rules ({rules.length})</h3>
 									<ul class="bundle-file-list">
 										{rules.map((file) => (
+											<li>
+												<a href={file.url}>{file.path}</a>
+											</li>
+										))}
+									</ul>
+								</div>
+							)}
+
+							{workflow.length > 0 && (
+								<div class="bundle-section">
+									<h3>Workflow Hooks ({workflow.length})</h3>
+									<ul class="bundle-file-list">
+										{workflow.map((file) => (
 											<li>
 												<a href={file.url}>{file.path}</a>
 											</li>

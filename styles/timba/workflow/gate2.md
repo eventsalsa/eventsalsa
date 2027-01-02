@@ -1,0 +1,5 @@
+Complete these three checkpoints in strict order:
+
+1. **Checkpoint 1 — Contracts, Domain & `spectest`:** Immutable `*/public` contracts, versioned events, sentinels, pure `Decider`s and policies, and 1:1 `spectest` coverage passing before persistence or transport work.
+2. **Checkpoint 2 — Persistence, Migrations & Codegen:** Storage adapters, SQL migrations, committed `//go:generate` directives (`go generate ./...` clean), and `eventsalsa check-events [-against main]` passing before wiring entrypoints.
+3. **Checkpoint 3 — CQRS, Messaging, Delivery, `bootstrap` & Live Verification:** Wire buses, policies, projections, messaging, delivery edges, and runnable `cmd/` entrypoints; instrument test-only `eventsalsa-choreo-trace` around real production adapters, run live integration tests following `eventsalsa-testing` with `CHOREO_TRACE_OUT`, verify `choreo verify` and `choreo diff -base ./specs -head <trace>` (`+0 / -0 / ~0`, plus baseline diff on evolutions), execute all `AGENTS.md` **Project Profile** verification gates, and pass `gofmt`, `go vet`, `go test -race`, `go-arch-lint`, and configured lint/security checks.

@@ -141,7 +141,7 @@ jobs:
           openssl genpkey -algorithm ED25519 -out "$tmp_dir/test-priv.pem"
           openssl pkey -in "$tmp_dir/test-priv.pem" -pubout -out "$tmp_dir/test-pub.pem"
           export ED25519_SIGNING_KEY="$(cat "$tmp_dir/test-priv.pem")"
-          for target in styles/timba addons/guided-review; do
+          for target in styles/timba addons/openapi-ogen addons/guided-review; do
             name=$(basename "$target")
             ver=$(tr -d '[:space:]' < "../$target/version.txt")
             out_dir="$tmp_dir/dist-$name"
