@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/addons/openapi-ogen/v0.0.2...addons/openapi-ogen/v0.0.3) (2027-01-02)
+
+
+### Performance Improvements
+
+* **kit,styles,addons:** scope Day-2 and multi-round Gate 3 Oracle verification ([#875](https://github.com/eventsalsa/eventsalsa/issues/875)) ([aeb4d3f](https://github.com/eventsalsa/eventsalsa/commit/aeb4d3f38bc4892f9a15315400f7e19d13f68705)), refs [#786](https://github.com/eventsalsa/eventsalsa/issues/786)
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/addons/openapi-ogen/v0.0.1...addons/openapi-ogen/v0.0.2) (2027-01-02)
 
 
