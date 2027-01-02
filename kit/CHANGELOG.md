@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.43](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.42...kit/v0.0.43) (2027-01-02)
+
+
+### Performance Improvements
+
+* **kit,styles,addons:** scope Day-2 and multi-round Gate 3 Oracle verification ([#875](https://github.com/eventsalsa/eventsalsa/issues/875)) ([aeb4d3f](https://github.com/eventsalsa/eventsalsa/commit/aeb4d3f38bc4892f9a15315400f7e19d13f68705)), refs [#786](https://github.com/eventsalsa/eventsalsa/issues/786)
+
 ## [0.0.42](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.41...kit/v0.0.42) (2027-01-02)
 
 
