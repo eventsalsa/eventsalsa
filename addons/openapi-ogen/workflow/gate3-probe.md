@@ -1,0 +1,2 @@
+- Exercise HTTP/REST endpoints from the frozen OpenAPI specification across valid, malformed, unauthenticated, unauthorized, and business-refusal requests.
+- Verify `401` (unauthenticated) stays distinct from `403` (unauthorized) across protected operations, all untrusted edge failures return uniform non-disclosing `4xx` responses (never `500`), and responses leak zero internal errors or `@encrypt(...)` plaintext bytes.

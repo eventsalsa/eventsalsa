@@ -1,0 +1,3 @@
+- Author, validate, and freeze the declarative OpenAPI specification alongside `specs/` before leaving Gate 1 so HTTP/REST URL paths, verbs, resource nesting, query parameters, security schemes, and status contracts receive human sign-off prior to implementation.
+- Do not run `ogen` codegen or write REST handlers during Gate 1.
+- Keep the OpenAPI specification as the sole owner of the REST contract—do not mirror endpoints or route tables in `domain.md` or `infra.md`.

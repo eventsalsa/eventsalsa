@@ -51,7 +51,11 @@ test('loadBundleCatalog loads real monorepo styles and addons cleanly', () => {
 	assert.ok(timbaMain.files.some((f) => f.path === 'rules/eventsalsa.md'));
 	assert.equal(
 		timbaMain.files.filter((f) => f.category === 'skills' && f.path.endsWith('/SKILL.md')).length,
-		19,
+		16,
+	);
+	assert.equal(
+		timbaMain.files.filter((f) => f.category === 'workflow').length,
+		5,
 	);
 
 	const stylesVersions = JSON.parse(renderBundleVersionsJson(stylesCatalog)) as {
@@ -70,6 +74,35 @@ test('loadBundleCatalog loads real monorepo styles and addons cleanly', () => {
 		addonsCatalog.items.map((i) => i.name),
 		['fx', 'guided-review', 'monorepo', 'openapi-ogen', 'pr-workflows', 'storming', 'ux'],
 	);
+	const expectedWorkflowCounts: Record<string, number> = {
+		'openapi-ogen': 5,
+		fx: 2,
+		monorepo: 3,
+		'guided-review': 0,
+	};
+	for (const [addonName, wantCount] of Object.entries(expectedWorkflowCounts)) {
+		const item = addonsCatalog.items.find((i) => i.name === addonName);
+		assert.ok(item, `missing addon ${addonName}`);
+		const mainRel = item.releases.find((r) => r.version === 'main');
+		assert.ok(mainRel, `missing main release for ${addonName}`);
+		assert.equal(
+			mainRel.files.filter((f) => f.category === 'workflow').length,
+			wantCount,
+			`unexpected workflow count for ${addonName}`,
+		);
+	}
+
+	const openapi = addonsCatalog.items.find((i) => i.name === 'openapi-ogen');
+	assert.ok(openapi);
+	const openapiMain = openapi.releases.find((r) => r.version === 'main');
+	assert.ok(openapiMain);
+	const oapiLlms = renderBundleLlmsTxt('addon', openapi, openapiMain, addonsCatalog.siteUrl, addonsCatalog.baseUrl);
+	assert.match(oapiLlms, /https:\/\/eventsalsa\.dev\/addons\/openapi-ogen@main\/workflow\/gate1\.md/);
+	const oapiIdx = JSON.parse(
+		renderBundleIndexJson('addon', openapi, openapiMain, addonsCatalog.siteUrl, addonsCatalog.baseUrl),
+	) as { files: Array<{ path: string; category: string }> };
+	assert.ok(oapiIdx.files.some((f) => f.path === 'workflow/gate1.md' && f.category === 'workflow'));
+
 	const guided = addonsCatalog.items.find((i) => i.name === 'guided-review');
 	assert.ok(guided);
 	const guidedMain = guided.releases.find((r) => r.version === 'main');
@@ -112,6 +145,7 @@ test('loadBundleCatalog tracks tagged semver releases without main or leading v 
 
 		writeTextFile(tmp, '.release-please-manifest.json', '{\n  "styles/timba": "0.10.0"\n}\n');
 		writeTextFile(tmp, 'styles/timba/rules/eventsalsa.md', '# Rules v0.10.0\n');
+		writeTextFile(tmp, 'styles/timba/workflow/gate1.md', '- Gate 1 v0.10.0\n');
 		git(tmp, 'add', '-A');
 		git(tmp, 'commit', '-m', 'chore: release v0.10.0');
 		git(tmp, 'tag', 'styles/timba/v0.10.0');
@@ -141,8 +175,11 @@ test('loadBundleCatalog tracks tagged semver releases without main or leading v 
 		const main = timba.releases.find((r) => r.bundleParam === 'timba@main');
 		assert.ok(v020 && v0100 && latest && main);
 		assert.equal(v020.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules v0.2.0\n');
+		assert.equal(v020.files.filter((f) => f.category === 'workflow').length, 0);
 		assert.equal(v0100.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules v0.10.0\n');
+		assert.equal(v0100.files.find((f) => f.path === 'workflow/gate1.md')?.content, '- Gate 1 v0.10.0\n');
 		assert.equal(latest.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules v0.10.0\n');
+		assert.equal(latest.files.find((f) => f.path === 'workflow/gate1.md')?.content, '- Gate 1 v0.10.0\n');
 		assert.equal(main.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules main\n');
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
@@ -234,6 +271,18 @@ test('worker serves /styles and /addons raw endpoints with proper headers and %4
 			if (pathname === '/addons/guided-review%40v0.0.1/skills/eventsalsa-guided-review/SKILL.md') {
 				return new Response('# Guided Review\n', { status: 200 });
 			}
+			if (pathname === '/styles/timba@main/workflow/gate1.md') {
+				return new Response(null, {
+					status: 307,
+					headers: { location: '/styles/timba%40main/workflow/gate1.md' },
+				});
+			}
+			if (pathname === '/styles/timba%40main/workflow/gate1.md') {
+				return new Response('- Gate 1 main\n', { status: 200 });
+			}
+			if (pathname === '/addons/openapi-ogen@v0.0.1/workflow/gate1.md') {
+				return new Response('- OpenAPI Gate 1\n', { status: 200 });
+			}
 			return new Response('Not found', { status: 404, headers: { 'content-type': 'text/html' } });
 		},
 	};
@@ -286,4 +335,22 @@ test('worker serves /styles and /addons raw endpoints with proper headers and %4
 	assert.equal(addonTagged.status, 200);
 	assert.equal(addonTagged.headers.get('content-type'), 'text/markdown; charset=utf-8');
 	assert.equal(addonTagged.headers.get('cache-control'), 'public, max-age=3600');
+
+	const styleWorkflow = await worker.fetch(
+		new Request('https://eventsalsa.dev/styles/timba@main/workflow/gate1.md'),
+		{ ASSETS: mockAssets },
+	);
+	assert.equal(styleWorkflow.status, 200);
+	assert.equal(styleWorkflow.headers.get('content-type'), 'text/markdown; charset=utf-8');
+	assert.equal(styleWorkflow.headers.get('cache-control'), 'public, max-age=300');
+	assert.equal(await styleWorkflow.text(), '- Gate 1 main\n');
+
+	const addonWorkflow = await worker.fetch(
+		new Request('https://eventsalsa.dev/addons/openapi-ogen@v0.0.1/workflow/gate1.md'),
+		{ ASSETS: mockAssets },
+	);
+	assert.equal(addonWorkflow.status, 200);
+	assert.equal(addonWorkflow.headers.get('content-type'), 'text/markdown; charset=utf-8');
+	assert.equal(addonWorkflow.headers.get('cache-control'), 'public, max-age=3600');
+	assert.equal(await addonWorkflow.text(), '- OpenAPI Gate 1\n');
 });

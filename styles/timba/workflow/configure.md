@@ -1,0 +1,15 @@
+- **Go inspection scope:** Inspect `go.mod`, `.go-arch-lint.yml`, contract/Buf config, task runners (`Makefile`), `.github/workflows/`, `migrations/`, and `cmd/` alongside the baseline repository files.
+- **Unresolved Go & `timba` choices to ask:**
+  - Go module path and repository layout.
+  - Migrations location (global vs. per-BC), runner, and schema isolation (default: distinct PostgreSQL schemas per bounded context; recommend `<bc>/infra/migrations` per `eventsalsa-schema-isolation`).
+  - Local dev environment (Compose / PostgreSQL / broker) and port constraints.
+  - Edge transport, structured logging, OpenTelemetry opt-in, and MCP server exposure.
+  - Codegen and migration `tool` pins relevant to baseline capabilities and active add-ons.
+  - Under `eventsalsa-testing-e2e`: whether the user wants **Venom**, **Bruno OpenCollection** (`opencollection.yml` + `bru run`), or both.
+  - Under `eventsalsa-dlq`: whether the user wants an optional dedicated `cmd/dlq` operator management CLI (`stats`, `list`, `redrive`, `resolve`, `discard`, `scrub`, `purge`).
+- **Scaffolding & source-of-truth boundaries:**
+  - Runtime app env/secrets configuration lives in `eventsalsa-runtime-config`; `specs/**/infra.md` follows `eventsalsa-tactical` §3 (non-default operational and topology overrides only).
+  - Create `.go-arch-lint.yml` (`version: 3`, per `eventsalsa-boundaries`), minimal `cmd/` stub(s), and requested local dev / task runner / CI files (aligning build-tag scope between local runners/linters and CI so tagged suites are never silently skipped locally).
+  - Pin selected CLIs via `go.mod` `tool` directives strictly to stable releases (no `-rc`, `-alpha`, or `-beta` versions, including transitive dependencies); step back to the latest compatible stable release when `@latest` resolves to a pre-release.
+  - Scaffold `infra/e2e/` + `testing/e2e/` and register the E2E command in the **Project Profile** verification gates per `eventsalsa-testing-e2e`. Scaffold the `cmd/dlq` operator management CLI entrypoint when confirmed per `eventsalsa-dlq`.
+- **Skeleton verification commands:** `gofmt -l .`, `go vet ./...`, `go build ./...`, `go test -race -count=1 ./...`, `go-arch-lint check`, `buf lint` (when configured), and `eventsalsa check-specs -dir .` (when `specs/` exists).

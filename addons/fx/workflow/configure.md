@@ -1,0 +1,2 @@
+- Pin a stable release of `go.uber.org/fx` in `go.mod`.
+- Establish per-BC `bootstrap/fx/` module layout keeping delivery servers and worker supervision outside per-BC wiring, and record the composition-root paths in the unmanaged `AGENTS.md` **Project Profile**.

@@ -23,6 +23,12 @@ styles/<name>/
 ├── version.txt
 ├── rules/
 │   └── eventsalsa.md
+├── workflow/            # optional stage hooks compiled into CLI-managed skills
+│   ├── configure.md
+│   ├── gate1.md
+│   ├── gate2.md
+│   ├── gate3-probe.md
+│   └── gate3-audit.md
 └── skills/
     └── <skill-name>/
         ├── SKILL.md
@@ -33,7 +39,8 @@ styles/<name>/
 - `bundle.json`: strict JSON metadata with `schema_version: 1`, `kind: "style"`, `name` matching the directory name, and a concise `description`.
 - `version.txt`: initial bare semver (`0.0.1`, no leading `v`).
 - `rules/eventsalsa.md`: required non-empty rule document fenced into target repositories' `AGENTS.md`.
-- `skills/<skill-name>/SKILL.md`: YAML frontmatter with `name` matching the directory name and a quoted `description` (quote values containing colons). Keep `SKILL.md` conceptual and place concrete examples in `references/*.md`. Every file in `references/` must be linked from `SKILL.md`, and every relative link must resolve.
+- `workflow/*.md` (optional): flat, non-empty UTF-8 Markdown stage hooks strictly allowlisted to `configure.md`, `gate1.md`, `gate2.md`, `gate3-probe.md`, and `gate3-audit.md`. The `eventsalsa` CLI compiles them into the canonical `eventsalsa-configure`, `eventsalsa-sdd`, and `eventsalsa-oracle` skills (active style hooks take precedence over add-on hooks).
+- `skills/<skill-name>/SKILL.md`: YAML frontmatter with `name` matching the directory name and a quoted `description` (quote values containing colons). The names `eventsalsa-configure`, `eventsalsa-sdd`, and `eventsalsa-oracle` are reserved for CLI-managed canonical workflow skills. Keep `SKILL.md` conceptual and place concrete examples in `references/*.md`. Every file in `references/` must be linked from `SKILL.md`, and every relative link must resolve.
 
 ### Registering and testing a style locally
 
@@ -63,6 +70,8 @@ Create a new directory under `addons/<name>/` (lowercase kebab-case):
 addons/<name>/
 ├── bundle.json
 ├── version.txt
+├── workflow/            # optional stage hooks (same allowlist as styles)
+│   └── <stage>.md
 └── skills/
     └── eventsalsa-<name>/
         ├── SKILL.md
@@ -72,7 +81,8 @@ addons/<name>/
 
 - `bundle.json`: strict JSON metadata with `schema_version: 1`, `kind: "addon"`, `name` matching the directory name, and a concise `description`.
 - `version.txt`: initial bare semver (`0.0.1`, no leading `v`).
-- `skills/`: at least one skill directory with valid YAML frontmatter and linked `references/*.md` files. Add-ons normally omit `rules/`.
+- `workflow/*.md` (optional): flat, non-empty UTF-8 Markdown stage hooks from the allowlist (`configure.md`, `gate1.md`, `gate2.md`, `gate3-probe.md`, `gate3-audit.md`) compiled beneath the active style's hooks in alphabetical add-on order.
+- `skills/`: at least one skill directory with valid YAML frontmatter and linked `references/*.md` files. Reserved canonical workflow names (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`) are rejected. Add-ons normally omit `rules/`.
 
 ### Registering and testing an add-on locally
 

@@ -320,6 +320,7 @@ function collectWorkingTreeEntries(absBundleDir: string): Array<{ relPath: strin
 
 	walk(path.join(absBundleDir, 'rules'));
 	walk(path.join(absBundleDir, 'skills'));
+	walk(path.join(absBundleDir, 'workflow'));
 	return entries.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
@@ -330,7 +331,7 @@ function collectGitTagEntries(
 	name: string,
 ): Array<{ relPath: string; content: string }> {
 	const gitPrefix = `${rootDirName}/${name}/`;
-	const subtrees = [`${gitPrefix}rules`, `${gitPrefix}skills`];
+	const subtrees = [`${gitPrefix}rules`, `${gitPrefix}skills`, `${gitPrefix}workflow`];
 	const treeOut = runGit(repoRoot, ['ls-tree', '-r', '-z', '--name-only', tag, '--', ...subtrees]);
 	const paths = treeOut
 		.split('\0')

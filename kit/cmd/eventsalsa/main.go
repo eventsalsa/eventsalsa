@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,7 +38,7 @@ func main() {
 func runWithOptions(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("eventsalsa: missing subcommand (init, add, remove, upgrade, list, check-events, check-specs, version)")
+		return errors.New("eventsalsa: missing subcommand (init, add, remove, upgrade, sync, list, check-events, check-specs, version)")
 	}
 	switch args[0] {
 	case "init":
@@ -48,6 +49,8 @@ func runWithOptions(ctx context.Context, args []string, stdout io.Writer, regOpt
 		return runRemove(ctx, args[1:], stdout, regOpts)
 	case "upgrade":
 		return runUpgrade(ctx, args[1:], stdout, regOpts)
+	case "sync":
+		return runSync(ctx, args[1:], stdout, regOpts)
 	case "list":
 		return runList(ctx, args[1:], stdout, regOpts)
 	case "check-events":
@@ -60,12 +63,12 @@ func runWithOptions(ctx context.Context, args []string, stdout io.Writer, regOpt
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("eventsalsa: unknown subcommand %q (want init, add, remove, upgrade, list, check-events, check-specs, or version)", args[0])
+		return fmt.Errorf("eventsalsa: unknown subcommand %q (want init, add, remove, upgrade, sync, list, check-events, check-specs, or version)", args[0])
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: eventsalsa <init|add|remove|upgrade|list|check-events|check-specs|version> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: eventsalsa <init|add|remove|upgrade|sync|list|check-events|check-specs|version> [flags]")
 }
 
 func runVersion(args []string, stdout io.Writer) error {
@@ -367,6 +370,45 @@ func runUpgrade(ctx context.Context, args []string, stdout io.Writer, regOpts *r
 	return printActions(stdout, actions, *dryRun)
 }
 
+func runSync(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
+	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Target Go project directory")
+	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
+	if helped, err := parseFlags(fs, "Usage: eventsalsa sync [flags]", args, stdout); err != nil {
+		return err
+	} else if helped {
+		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("eventsalsa sync: unexpected positional arguments %v (use -dir)", fs.Args())
+	}
+
+	lf, err := kit.ReadLockfile(*dir)
+	if err != nil {
+		return err
+	}
+	client, err := registry.NewClient(regOpts)
+	if err != nil {
+		return err
+	}
+	styleBundle, addons, err := resolveLockedUpgrade(ctx, client, lf)
+	if err != nil {
+		return err
+	}
+
+	actions, err := kit.Install(kit.InstallOptions{
+		ProjectDir: *dir,
+		Style:      styleBundle,
+		Addons:     addons,
+		Targets:    lf.Targets,
+		DryRun:     *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	return printActions(stdout, actions, *dryRun)
+}
+
 func resolveLockedUpgrade(
 	ctx context.Context,
 	client *registry.Client,
@@ -593,8 +635,42 @@ func resolveSelectorAndLoad(
 			b.Kind, b.Name, rb.Kind, rb.Name,
 		)
 	}
+	if rb.Manifest != nil {
+		if err := verifyManifestContentsMatch(&b, rb.Manifest); err != nil {
+			return kit.Bundle{}, err
+		}
+	}
 	b.Version = rb.Version
 	return b, nil
+}
+
+func verifyManifestContentsMatch(b *kit.Bundle, m *bundle.Manifest) error {
+	gotSkills := make([]string, len(b.Skills))
+	for i := range b.Skills {
+		gotSkills[i] = b.Skills[i].Name
+	}
+	sort.Strings(gotSkills)
+	wantSkills := append([]string(nil), m.Skills...)
+	sort.Strings(wantSkills)
+	if !slices.Equal(gotSkills, wantSkills) {
+		return fmt.Errorf(
+			"eventsalsa: extracted bundle %s skills %v do not match verified manifest %v",
+			b.Name, gotSkills, wantSkills,
+		)
+	}
+
+	gotWorkflow := make([]string, 0, len(b.Workflow))
+	for stage := range b.Workflow {
+		gotWorkflow = append(gotWorkflow, bundle.WorkflowStagePath(stage))
+	}
+	sort.Strings(gotWorkflow)
+	if !slices.Equal(gotWorkflow, m.Workflow) {
+		return fmt.Errorf(
+			"eventsalsa: extracted bundle %s workflow hooks %v do not match verified manifest %v",
+			b.Name, gotWorkflow, m.Workflow,
+		)
+	}
+	return nil
 }
 
 type listOutput struct {
