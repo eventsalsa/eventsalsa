@@ -99,6 +99,8 @@ To suppress a wire-compatible custom marshaler addition or removal, add `//event
 
 ## Enforced `specs/` Bundle Rules (`eventsalsa check-specs`)
 
+Top-level underscore-prefixed directories (`specs/_*/`, excluding bare `specs/_/`) are skipped as non-BC pass-through namespaces for add-on or auxiliary specs, while relative links from `specs/<ctx>/domain.md` into those directories remain validated against missing targets and escaping symlinks.
+
 | Code | Rule | Check |
 | :--- | :--- | :--- |
 | `SPEC001` | `disallowed-spec-path` | Rejects Markdown files outside the `specs/` allowlist (both levels) and `.choreo` files outside the canonical tree (`strict`) |

@@ -289,6 +289,7 @@ Upgrading AI Kit preserves your project-specific notes and custom agent skills:
 
 - **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo` (with `actor`/`external` declared inside `context { ... }`), valid local links, zero `Open Decisions` headings, and zero non-living-spec headings (`SPEC006`).
 - **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs). Relaxes `.choreo` folder layout, per-context `domain.md` requirements, `Open Decisions`, and non-living-spec heading checks while keeping the Markdown allowlist and local link validity enforced.
+- **Pass-through namespaces (`specs/_*/`):** Top-level underscore-prefixed directories directly under `specs/` (excluding bare `specs/_/`) are ignored as non-BC spec namespaces for add-on or auxiliary specifications (such as `specs/_openapi/` or `specs/_ux/`). Relative links from `domain.md` into those namespaces are still validated against broken targets and escaping symlinks.
 
 ```bash
 # Enforce full specs/ bundle structure and hygiene (default: -level strict)
