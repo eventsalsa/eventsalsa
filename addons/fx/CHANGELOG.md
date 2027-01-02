@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/addons/fx/v0.0.2...addons/fx/v0.0.3) (2027-01-02)
+
+
+### Features
+
+* **kit,styles,addons:** promote canonical workflow skills and workflow hooks ([#871](https://github.com/eventsalsa/eventsalsa/issues/871)) ([8d84908](https://github.com/eventsalsa/eventsalsa/commit/8d84908966e066bf0bf03c3e549709cc70e21b90)), refs [#868](https://github.com/eventsalsa/eventsalsa/issues/868) [#864](https://github.com/eventsalsa/eventsalsa/issues/864)
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/addons/fx/v0.0.1...addons/fx/v0.0.2) (2027-01-01)
 
 

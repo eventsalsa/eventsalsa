@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/styles/timba/v0.0.4...styles/timba/v0.0.5) (2027-01-02)
+
+
+### Features
+
+* **kit,styles,addons:** promote canonical workflow skills and workflow hooks ([#871](https://github.com/eventsalsa/eventsalsa/issues/871)) ([8d84908](https://github.com/eventsalsa/eventsalsa/commit/8d84908966e066bf0bf03c3e549709cc70e21b90)), refs [#868](https://github.com/eventsalsa/eventsalsa/issues/868) [#864](https://github.com/eventsalsa/eventsalsa/issues/864)
+
+
+### Bug Fixes
+
+* **timba:** allow grouped bullets and multiple tables in infra.md ([#873](https://github.com/eventsalsa/eventsalsa/issues/873)) ([563d7ea](https://github.com/eventsalsa/eventsalsa/commit/563d7eaba454f56c7f8128274d70ca88b5a25a70))
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/styles/timba/v0.0.3...styles/timba/v0.0.4) (2027-01-01)
 
 
